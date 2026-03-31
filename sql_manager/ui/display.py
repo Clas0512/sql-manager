@@ -223,6 +223,132 @@ class DisplayManager:
         }
         return colours.get(role, role)
 
+    # ── version control: commits & branches ───────────────────────────────────
+
+    def show_branches_table(self, branches: List[Dict[str, Any]]) -> None:
+        """
+        Render the branches list as a rich table.
+
+        Args:
+            branches: List of dicts with keys:
+                name, head, created, description, is_current
+        """
+        if not branches:
+            self.console.print("[yellow]  No branches found.[/yellow]\n")
+            return
+
+        table = Table(
+            title="🌿 Branches",
+            box=box.ROUNDED,
+            show_lines=True,
+            highlight=True,
+        )
+        table.add_column("Current", style="green", justify="center")
+        table.add_column("Name", style="cyan bold")
+        table.add_column("HEAD", style="magenta")
+        table.add_column("Created", style="dim")
+        table.add_column("Description", style="white")
+
+        for b in branches:
+            marker = "→" if b.get("is_current") else ""
+            table.add_row(
+                marker,
+                b["name"],
+                b.get("head") or "-",
+                b.get("created", ""),
+                b.get("description", ""),
+            )
+
+        self.console.print(table)
+        self.console.print(
+            f"  [dim]{len(branches)} branch(es)[/dim]\n"
+        )
+
+    def show_commits_table(self, commits: List[Dict[str, Any]]) -> None:
+        """
+        Render the commit history as a rich table.
+
+        Args:
+            commits: List of dicts with keys:
+                id, branch, author, time, message, rowcount, query_preview
+        """
+        if not commits:
+            self.console.print("[yellow]  No commits yet.[/yellow]\n")
+            return
+
+        table = Table(
+            title="📜 Commit History",
+            box=box.ROUNDED,
+            show_lines=True,
+            highlight=True,
+        )
+        table.add_column("ID", style="magenta")
+        table.add_column("Branch", style="cyan")
+        table.add_column("Author", style="yellow")
+        table.add_column("Time", style="dim")
+        table.add_column("Message", style="white")
+        table.add_column("Rows", style="green", justify="right")
+
+        for c in commits:
+            table.add_row(
+                c["id"],
+                c["branch"],
+                c["author"],
+                c["time"],
+                c["message"],
+                str(c.get("rowcount", 0)),
+            )
+
+        self.console.print(table)
+        self.console.print(
+            f"  [dim]{len(commits)} commit(s)[/dim]\n"
+        )
+
+    def show_commit_detail(self, commit: Dict[str, Any]) -> None:
+        """Show a single commit as a detailed panel."""
+        lines = [
+            f"[cyan]ID:[/cyan]        {commit.get('id', '?')}",
+            f"[cyan]Branch:[/cyan]    {commit.get('branch', '?')}",
+            f"[cyan]Author:[/cyan]    {commit.get('author', '?')}",
+            f"[cyan]Time:[/cyan]      {commit.get('time', '?')}",
+            f"[cyan]Message:[/cyan]   {commit.get('message', '')}",
+            f"[cyan]Rowcount:[/cyan]  {commit.get('rowcount', 0)}",
+            "",
+            "[dim]Query Preview:[/dim]",
+            commit.get("query_preview", ""),
+        ]
+        self.console.print(
+            Panel(
+                "\n".join(lines),
+                title="Commit Detail",
+                border_style="magenta",
+                expand=False,
+            )
+        )
+
+    def show_version_control(
+        self,
+        branches: List[Dict[str, Any]],
+        commits: List[Dict[str, Any]],
+        current_branch: str,
+    ) -> None:
+        """
+        Combined view: branches + commits (new tab visualization).
+
+        Displays two panels side-by-side conceptually: first branches,
+        then commits, with current branch highlighted.
+        """
+        self.console.print()
+        self.console.print(
+            Panel(
+                f"[bold cyan]Current Branch:[/bold cyan] {current_branch}",
+                border_style="cyan",
+                expand=False,
+            )
+        )
+        self.show_branches_table(branches)
+        self.show_commits_table(commits)
+
     # ── helpers ───────────────────────────────────────────────────────────────
 
     @staticmethod

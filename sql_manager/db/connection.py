@@ -1,38 +1,193 @@
 """
-Database connection manager.
+Database connection manager with multi-database support.
 
-Provides a single long-lived connection with a transactional cursor
-context-manager that automatically commits on success and rolls back
-on failure.
+Provides a modular, extensible architecture for database connections:
+- Abstract base class defines the interface (DB-API 2.0 compatible)
+- Concrete implementations for specific databases (SQLite, etc.)
+- Factory function to create appropriate connection manager
+- Transactional cursor context manager with auto commit/rollback
+
+This design enables easy addition of new database backends (PostgreSQL,
+MySQL, etc.) without modifying application code.
 """
 
-import sqlite3
+from __future__ import annotations
+
+import abc
 from contextlib import contextmanager
-from typing import Optional, Generator
+from typing import Any, Generator, Optional, TypeVar
+
+# Type variable for concrete cursor types (implementation-specific)
+CursorT = TypeVar("CursorT")
+ConnectionT = TypeVar("ConnectionT")
 
 
-class ConnectionManager:
-    """Manages a single SQLite connection and exposes a transactional cursor."""
+# ═══════════════════════════════════════════════════════════════════════════════
+#  Abstract Base Class — Database Connection Interface
+# ═══════════════════════════════════════════════════════════════════════════════
+
+
+class BaseConnectionManager(abc.ABC):
+    """
+    Abstract base class for database connection managers.
+
+    Defines the interface all database backends must implement.
+    Follows DB-API 2.0 (PEP 249) patterns for maximum compatibility.
+
+    Subclasses must implement:
+        - connection (property): Return raw connection object
+        - cursor (context manager): Yield a transactional cursor
+        - close(): Cleanly close the connection
+        - _create_connection(): Internal connection creation logic
+    """
+
+    # ── Public Interface ──────────────────────────────────────────────────────
+
+    @property
+    @abc.abstractmethod
+    def connection(self) -> Any:
+        """
+        Return the active connection, creating one if needed.
+
+        Returns:
+            The underlying database connection object (type varies by backend).
+        """
+        raise NotImplementedError
+
+    @contextmanager
+    @abc.abstractmethod
+    def cursor(self) -> Generator[Any, None, None]:
+        """
+        Context manager yielding a transactional cursor.
+
+        On successful exit: commits the transaction.
+        On exception: rolls back the transaction.
+        Always closes the cursor on exit.
+
+        Yields:
+            A cursor object for executing SQL statements.
+        """
+        raise NotImplementedError  # pragma: no cover
+
+    @abc.abstractmethod
+    def close(self) -> None:
+        """Close the underlying connection and release resources."""
+        raise NotImplementedError
+
+    # ── Optional Hooks (override in subclasses if needed) ────────────────────
+
+    def execute(self, query: str, params: tuple = ()) -> Any:
+        """
+        Convenience method: execute a single statement with auto-transaction.
+
+        Subclasses may override for backend-specific optimizations.
+        """
+        with self.cursor() as cur:
+            cur.execute(query, params)
+            return cur
+
+    def executemany(self, query: str, seq_of_params: list) -> Any:
+        """
+        Convenience method: execute many statements with auto-transaction.
+
+        Subclasses may override for backend-specific optimizations.
+        """
+        with self.cursor() as cur:
+            cur.executemany(query, seq_of_params)
+            return cur
+
+    def fetchall(self, query: str, params: tuple = ()) -> list:
+        """Execute query and return all rows as list of tuples."""
+        with self.cursor() as cur:
+            cur.execute(query, params)
+            return cur.fetchall()
+
+    def fetchone(self, query: str, params: tuple = ()) -> Optional[tuple]:
+        """Execute query and return a single row or None."""
+        with self.cursor() as cur:
+            cur.execute(query, params)
+            return cur.fetchone()
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#  SQLite Implementation
+# ═══════════════════════════════════════════════════════════════════════════════
+
+import sqlite3
+
+
+class SQLiteConnectionManager(BaseConnectionManager):
+    """
+    Connection manager for SQLite databases.
+
+    Features:
+        - Lazy connection creation (on first use)
+        - Foreign key enforcement via PRAGMA
+        - Transactional cursor with automatic commit/rollback
+        - Thread-safe by default (check_same_thread=False optional)
+
+    Attributes:
+        db_path: Filesystem path to the SQLite database file.
+    """
 
     def __init__(self, db_path: str) -> None:
+        """
+        Initialize the SQLite connection manager.
+
+        Args:
+            db_path: Path to the SQLite database file. Created if missing.
+        """
         self.db_path = db_path
         self._connection: Optional[sqlite3.Connection] = None
 
-    # ── connection property ───────────────────────────────────────────────────
+    # ── Connection Property ───────────────────────────────────────────────────
 
     @property
     def connection(self) -> sqlite3.Connection:
-        """Return the existing connection or create a new one."""
+        """
+        Return the active SQLite connection, creating one lazily.
+
+        On first access:
+            - Opens the database file
+            - Enables foreign key enforcement (PRAGMA foreign_keys=ON)
+
+        Returns:
+            sqlite3.Connection: The underlying connection object.
+        """
         if self._connection is None:
-            self._connection = sqlite3.connect(self.db_path)
-            self._connection.execute("PRAGMA foreign_keys = ON")
+            self._connection = self._create_connection()
         return self._connection
 
-    # ── transactional cursor ──────────────────────────────────────────────────
+    def _create_connection(self) -> sqlite3.Connection:
+        """
+        Create and configure a new SQLite connection.
+
+        Override point for subclasses that need custom connection params
+        (e.g., timeout, isolation_level, custom factories).
+
+        Returns:
+            A configured sqlite3.Connection instance.
+        """
+        conn = sqlite3.connect(self.db_path)
+        # Enable foreign key constraints (off by default in SQLite)
+        conn.execute("PRAGMA foreign_keys = ON")
+        return conn
+
+    # ── Transactional Cursor ──────────────────────────────────────────────────
 
     @contextmanager
     def cursor(self) -> Generator[sqlite3.Cursor, None, None]:
-        """Yield a cursor that commits on clean exit and rolls back on error."""
+        """
+        Yield a cursor with automatic transaction management.
+
+        Behavior:
+            - On normal exit: commits pending changes
+            - On exception: rolls back to last savepoint
+            - Always closes the cursor in finally block
+
+        Yields:
+            sqlite3.Cursor: A cursor for executing SQL statements.
+        """
         cur = self.connection.cursor()
         try:
             yield cur
@@ -43,10 +198,70 @@ class ConnectionManager:
         finally:
             cur.close()
 
-    # ── lifecycle ─────────────────────────────────────────────────────────────
+    # ── Lifecycle ─────────────────────────────────────────────────────────────
 
     def close(self) -> None:
-        """Close the underlying connection if open."""
+        """Close the SQLite connection if open and reset internal state."""
         if self._connection is not None:
             self._connection.close()
             self._connection = None
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#  Connection Factory
+# ═══════════════════════════════════════════════════════════════════════════════
+
+
+def create_connection_manager(
+    db_type: str = "sqlite",
+    db_path: str = "",
+    **kwargs: Any,
+) -> BaseConnectionManager:
+    """
+    Factory function to create an appropriate connection manager.
+
+    Args:
+        db_type: Database backend identifier. Currently supported:
+            - "sqlite" (default): SQLite database
+        db_path: Path to the database file (required for sqlite).
+        **kwargs: Additional backend-specific arguments.
+
+    Returns:
+        BaseConnectionManager: A concrete connection manager instance.
+
+    Raises:
+        ValueError: If an unsupported db_type is requested.
+
+    Example:
+        >>> cm = create_connection_manager("sqlite", db_path="data/app.db")
+        >>> with cm.cursor() as cur:
+        ...     cur.execute("SELECT 1")
+    """
+    db_type = db_type.lower().strip()
+
+    if db_type == "sqlite":
+        if not db_path:
+            raise ValueError("db_path is required for SQLite connections")
+        return SQLiteConnectionManager(db_path)
+
+    # ── Future extension points ──────────────────────────────────────────────
+    # elif db_type == "postgres":
+    #     from .postgres import PostgresConnectionManager
+    #     return PostgresConnectionManager(**kwargs)
+    # elif db_type == "mysql":
+    #     from .mysql import MySQLConnectionManager
+    #     return MySQLConnectionManager(**kwargs)
+
+    raise ValueError(
+        f"Unsupported database type: '{db_type}'. "
+        "Supported: sqlite. "
+        "Extend create_connection_manager() to add more backends."
+    )
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#  Backwards Compatibility Alias
+# ═══════════════════════════════════════════════════════════════════════════════
+
+# Preserve the old class name for existing code that imports it directly
+ConnectionManager = SQLiteConnectionManager  # type: ignore[misc,assignment]

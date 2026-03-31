@@ -16,6 +16,7 @@ from sql_manager.db.connection import ConnectionManager
 from sql_manager.db.executor import QueryExecutor
 from sql_manager.db.inspector import SchemaInspector
 from sql_manager.db.seed import DatabaseSeeder
+from sql_manager.db.version_control import VersionControlManager
 from sql_manager.queries.store import QueryStore
 from sql_manager.queries.suggestions import SuggestionEngine
 from sql_manager.ui.display import DisplayManager
@@ -41,6 +42,9 @@ class Application:
         self.suggestions = SuggestionEngine(self.inspector)
         self.prompts = PromptManager()
         self.menu = MenuManager()
+        # Version control (commits & branches) — persists to data/vcs.json
+        vcs_path = str(Path(db_path).parent / "vcs.json")
+        self.vcs = VersionControlManager(persistence_path=vcs_path)
 
     # ── bootstrap ─────────────────────────────────────────────────────────────
 
@@ -73,6 +77,7 @@ class Application:
         "delete":  "_handle_delete_record",
         "users":   "_handle_user_management",
         "seed":    "_handle_seed_database",
+        "vcs":     "_handle_version_control",
         "exit":    "_handle_exit",
     }
 
@@ -267,6 +272,7 @@ class Application:
 
         try:
             result = self.executor.execute(query, params)
+            self._record_commit(query, result.rowcount)
             self.display.show_success(
                 f"Inserted {result.rowcount} row(s) into {table}."
             )
@@ -349,6 +355,7 @@ class Application:
 
         try:
             result = self.executor.execute(query, params)
+            self._record_commit(query, result.rowcount)
             self.display.show_success(
                 f"Updated {result.rowcount} row(s) in {table}."
             )
@@ -402,6 +409,7 @@ class Application:
 
         try:
             result = self.executor.execute(query, tuple(selected))
+            self._record_commit(query, result.rowcount)
             self.display.show_success(
                 f"Deleted {result.rowcount} row(s) from {table}."
             )
@@ -638,7 +646,88 @@ class Application:
             "Database seeded with sample data (5 tables, 36 rows)!"
         )
 
-    # 10 ── Exit ───────────────────────────────────────────────────────────────
+    # 11 ── Version Control (Commits & Branches) ───────────────────────────────
+
+    def _handle_version_control(self) -> None:
+        """Display version control view: branches and commit history."""
+        while True:
+            viz = self.vcs.visualize()
+            self.display.show_version_control(
+                branches=viz["branches"],
+                commits=viz["commits"],
+                current_branch=viz["current_branch"],
+            )
+
+            action = self.menu.show_version_control_menu()
+            if action is None or action == "back":
+                return
+
+            if action == "create_branch":
+                name = self.prompts.get_value_input("New branch name:")
+                if name:
+                    try:
+                        self.vcs.create_branch(name)
+                        self.display.show_success(f"Branch '{name}' created.")
+                    except ValueError as e:
+                        self.display.show_error(str(e))
+
+            elif action == "switch_branch":
+                branches = [b["name"] for b in viz["branches"]]
+                # Simple text select via questionary
+                import questionary
+                from sql_manager.ui.menu import CUSTOM_STYLE
+                choice = questionary.select(
+                    "Select branch:",
+                    choices=branches,
+                    style=CUSTOM_STYLE,
+                ).ask()
+                if choice:
+                    self.vcs.switch_branch(choice)
+                    self.display.show_success(f"Switched to branch '{choice}'.")
+
+            elif action == "delete_branch":
+                import questionary
+                from sql_manager.ui.menu import CUSTOM_STYLE
+                branches = [b["name"] for b in viz["branches"] if b["name"] != "main"]
+                if not branches:
+                    self.display.show_info("No non-main branches to delete.")
+                    continue
+                choice = questionary.select(
+                    "Delete branch:",
+                    choices=branches + ["← Cancel"],
+                    style=CUSTOM_STYLE,
+                ).ask()
+                if choice and choice != "← Cancel":
+                    if self.menu.confirm(f"Delete branch '{choice}'?", default=False):
+                        self.vcs.delete_branch(choice)
+                        self.display.show_success(f"Branch '{choice}' deleted.")
+
+            elif action == "view_commit":
+                if not viz["commits"]:
+                    self.display.show_info("No commits to view.")
+                    continue
+                import questionary
+                from sql_manager.ui.menu import CUSTOM_STYLE
+                ids = [c["id"] for c in viz["commits"]]
+                choice = questionary.select(
+                    "Select commit:",
+                    choices=ids + ["← Cancel"],
+                    style=CUSTOM_STYLE,
+                ).ask()
+                if choice and choice != "← Cancel":
+                    commit = self.vcs.get_commit(choice)
+                    if commit:
+                        self.display.show_commit_detail({
+                            "id": commit.short_id,
+                            "branch": commit.branch,
+                            "author": commit.author,
+                            "time": commit.formatted_time,
+                            "message": commit.message,
+                            "rowcount": commit.rowcount,
+                            "query_preview": commit.query,
+                        })
+
+    # 12 ── Exit ───────────────────────────────────────────────────────────────
 
     def _handle_exit(self) -> None:
         self.connection.close()
@@ -662,6 +751,8 @@ class Application:
         """Execute *query* and display results or an error."""
         try:
             result = self.executor.execute(query)
+            # Record as a commit in version control
+            self._record_commit(query, result.rowcount)
             if result.has_results:
                 self.display.show_query_result(
                     result.rows, result.columns, title=title
@@ -672,3 +763,25 @@ class Application:
                 )
         except Exception as exc:
             self.display.show_error(str(exc))
+
+    def _record_commit(self, query: str, rowcount: int) -> None:
+        """Record a query execution as a commit in version control."""
+        try:
+            # Generate a short message from query
+            first_word = query.strip().split()[0].upper() if query.strip() else "QUERY"
+            msg = f"{first_word} operation"
+            self.vcs.commit(
+                message=msg,
+                query=query,
+                rowcount=rowcount,
+                author=self._get_current_user(),
+            )
+        except Exception:
+            # Non-fatal: version control should never break main flow
+            pass
+
+    def _get_current_user(self) -> str:
+        """Return current user for commit author (best-effort)."""
+        # Try to get from auth if a user is "logged in" conceptually
+        # For now, default to "user"
+        return "user"

@@ -116,6 +116,7 @@ class MenuManager:
             Separator(),
             Choice("👥  User Management", value="users"),
             Choice("🌱  Seed / Reset Database", value="seed"),
+            Choice("🌿  Version Control (Commits & Branches)", value="vcs"),
             Choice("🚪  Exit", value="exit"),
         ]
         return questionary.select(
@@ -309,6 +310,27 @@ class MenuManager:
             message, default=default, style=CUSTOM_STYLE
         ).ask()
         return bool(result)
+
+    # ── version control submenu ───────────────────────────────────────────────
+
+    def show_version_control_menu(self) -> Optional[str]:
+        """Display the version control (commits & branches) submenu."""
+        choices = [
+            Choice("📋  View Commits & Branches", value="view"),
+            Choice("🌱  Create New Branch",       value="create_branch"),
+            Choice("🔄  Switch Branch",           value="switch_branch"),
+            Choice("🗑️   Delete Branch",          value="delete_branch"),
+            Choice("🔍  View Commit Detail",      value="view_commit"),
+            Separator(),
+            Choice("← Back", value="back"),
+        ]
+        return questionary.select(
+            "Version Control:",
+            choices=choices,
+            style=CUSTOM_STYLE,
+            instruction=_SELECT_HINT,
+            mouse_support=True,
+        ).ask()
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────

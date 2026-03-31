@@ -30,3 +30,10 @@ AUTH_DB_PATH: str = os.environ.get(
 )
 MAX_FAILED_ATTEMPTS: int = 5
 VALID_ROLES = ("admin", "editor", "viewer")
+
+# ── Version Control (Commits & Branches) ──────────────────────────────────────
+VCS_ENABLED: bool = True
+VCS_PERSISTENCE_PATH: str = os.environ.get(
+    "SQL_MANAGER_VCS",
+    str(Path(__file__).parent.parent / "data" / "vcs.json"),
+)
