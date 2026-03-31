@@ -4,12 +4,77 @@ Interactive menu system.
 Every user-facing selection is routed through this module so that
 arrow-key / mouse-click behaviour is consistent everywhere.
 Built on *questionary* (prompt-toolkit under the hood).
+
+**Mouse support** — Terminal emulators that understand the *xterm
+mouse-tracking protocol* (virtually all modern ones) report mouse
+events as special escape-sequence bytes.  ``prompt_toolkit`` —
+the engine beneath ``questionary`` — understands these sequences
+and exposes them as ``MouseEvent`` objects.
+
+Questionary's ``select``/``checkbox`` prompts accept a
+``mouse_support=True`` kwarg that is forwarded to the underlying
+``prompt_toolkit.Application``, which turns on mouse tracking.
+However questionary's ``InquirerControl`` never implements a
+``mouse_handler``, so the events are silently ignored.
+
+This module **patches** ``InquirerControl.mouse_handler`` once at
+import time so that:
+
+* **Clicking** an item in a ``select`` menu moves the pointer there
+  (the user then presses Enter to confirm).
+* **Clicking** an item in a ``checkbox`` menu moves the pointer
+  there **and** toggles the checkbox in one action.
 """
 
 from typing import Any, Dict, List, Optional
 
 import questionary
+from prompt_toolkit.mouse_events import MouseEvent, MouseEventType
 from questionary import Choice, Separator, Style
+from questionary.prompts.common import InquirerControl
+
+# ──────────────────────────────────────────────────────────────────────────────
+#  One-time monkey-patch: give InquirerControl real mouse handling
+# ──────────────────────────────────────────────────────────────────────────────
+
+def _inquirer_mouse_handler(
+    self: InquirerControl, mouse_event: MouseEvent
+) -> None:
+    """Handle mouse-click events on selectable menu items.
+
+    * **MOUSE_UP** on a valid (non-separator, non-disabled) row moves the
+      pointer to that row.  If the control is in *checkbox* mode (i.e. its
+      ``_click_toggles`` flag is set) the item is also toggled.
+    * Every other event type is silently consumed so that the terminal's
+      default text-selection behaviour does not interfere.
+    """
+    if mouse_event.event_type != MouseEventType.MOUSE_UP:
+        return None                     # consume scroll / drag silently
+
+    index = mouse_event.position.y
+    choices = self.filtered_choices
+
+    if not (0 <= index < len(choices)):
+        return None
+
+    choice = choices[index]
+    if isinstance(choice, Separator) or choice.disabled:
+        return None
+
+    self.pointed_at = index
+
+    # In checkbox mode, also toggle the item on click.
+    if getattr(self, "_click_toggles", False):
+        if choice.value in self.selected_options:
+            self.selected_options.remove(choice.value)
+        else:
+            self.selected_options.append(choice.value)
+
+    return None                         # event consumed
+
+
+# Apply the patch exactly once.
+InquirerControl.mouse_handler = _inquirer_mouse_handler  # type: ignore[assignment]
 
 # ── Shared theme ──────────────────────────────────────────────────────────────
 
@@ -27,7 +92,8 @@ CUSTOM_STYLE = Style(
     ]
 )
 
-_INSTRUCTION = "(↑↓ arrow keys / mouse click, Enter to confirm)"
+_SELECT_HINT = "(↑↓ keys / mouse click, Enter to confirm)"
+_CHECK_HINT = "(↑↓ keys / mouse click to toggle, Enter to confirm)"
 
 
 class MenuManager:
@@ -55,7 +121,8 @@ class MenuManager:
             "What would you like to do?",
             choices=choices,
             style=CUSTOM_STYLE,
-            instruction=_INSTRUCTION,
+            instruction=_SELECT_HINT,
+            mouse_support=True,
         ).ask()
 
     # ── table picker ──────────────────────────────────────────────────────────
@@ -80,7 +147,8 @@ class MenuManager:
             "Select a table:",
             choices=choices,
             style=CUSTOM_STYLE,
-            instruction=_INSTRUCTION,
+            instruction=_SELECT_HINT,
+            mouse_support=True,
         ).ask()
 
     # ── stored query picker ───────────────────────────────────────────────────
@@ -95,7 +163,8 @@ class MenuManager:
             "Select a stored query:",
             choices=choices,
             style=CUSTOM_STYLE,
-            instruction=_INSTRUCTION,
+            instruction=_SELECT_HINT,
+            mouse_support=True,
         ).ask()
 
     # ── suggestion picker ─────────────────────────────────────────────────────
@@ -110,7 +179,8 @@ class MenuManager:
             "Select a suggestion to execute:",
             choices=choices,
             style=CUSTOM_STYLE,
-            instruction=_INSTRUCTION,
+            instruction=_SELECT_HINT,
+            mouse_support=True,
         ).ask()
 
     # ── pagination ────────────────────────────────────────────────────────────
@@ -131,7 +201,8 @@ class MenuManager:
             f"Page {current_page + 1} of {total_pages}",
             choices=choices,
             style=CUSTOM_STYLE,
-            instruction=_INSTRUCTION,
+            instruction=_SELECT_HINT,
+            mouse_support=True,
         ).ask()
 
     # ── record multi-select (delete) ──────────────────────────────────────────
@@ -139,16 +210,26 @@ class MenuManager:
     def select_records_to_delete(
         self, choices_data: List[Dict[str, str]]
     ) -> Optional[List[str]]:
-        """Checkbox selection of records to delete."""
+        """Checkbox selection of records to delete.
+
+        Mouse clicks both move the pointer AND toggle the checkbox.
+        """
         choices = [
             Choice(item["name"], value=item["value"])
             for item in choices_data
         ]
-        return questionary.checkbox(
-            "Select records to delete (Space to toggle, Enter to confirm):",
+
+        question = questionary.checkbox(
+            "Select records to delete:",
             choices=choices,
             style=CUSTOM_STYLE,
-        ).ask()
+            instruction=_CHECK_HINT,
+            mouse_support=True,
+        )
+        # Tell our mouse handler to toggle on click (checkbox mode).
+        _enable_click_toggle(question)
+
+        return question.ask()
 
     # ── simple confirm ────────────────────────────────────────────────────────
 
@@ -158,3 +239,19 @@ class MenuManager:
             message, default=default, style=CUSTOM_STYLE
         ).ask()
         return bool(result)
+
+
+# ── helpers ───────────────────────────────────────────────────────────────────
+
+def _enable_click_toggle(question: questionary.Question) -> None:
+    """Walk the layout tree and set ``_click_toggles`` on InquirerControl.
+
+    This flag tells our patched ``mouse_handler`` to also toggle the
+    checkbox when the user clicks an item.
+    """
+    try:
+        for window in question.application.layout.find_all_windows():
+            if isinstance(window.content, InquirerControl):
+                window.content._click_toggles = True
+    except Exception:
+        pass  # graceful degradation — toggle falls back to Space key
