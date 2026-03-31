@@ -1,0 +1,24 @@
+"""
+Central configuration for SQL Manager.
+
+All tunables live here so they can be changed in one place.
+The database path can also be overridden via the SQL_MANAGER_DB
+environment variable.
+"""
+
+import os
+from pathlib import Path
+
+# ── Database ──────────────────────────────────────────────────────────────────
+DEFAULT_DB_PATH: str = os.environ.get(
+    "SQL_MANAGER_DB",
+    str(Path(__file__).parent.parent / "data" / "sample.db"),
+)
+
+# ── Display ───────────────────────────────────────────────────────────────────
+APP_TITLE: str = "SQL Manager"
+APP_VERSION: str = "1.0.0"
+PAGE_SIZE: int = 20
+
+# ── History ───────────────────────────────────────────────────────────────────
+MAX_QUERY_HISTORY: int = 100
