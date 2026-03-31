@@ -35,7 +35,7 @@ class Application:
         self.inspector = SchemaInspector(self.connection)
         self.executor = QueryExecutor(self.connection)
         self.seeder = DatabaseSeeder(self.connection)
-        self.auth = AuthManager(self.connection)
+        self.auth = AuthManager()  # uses its own auth.db
         self.display = DisplayManager()
         self.query_store = QueryStore()
         self.suggestions = SuggestionEngine(self.inspector)
@@ -635,13 +635,14 @@ class Application:
             self.seeder.seed()
 
         self.display.show_success(
-            "Database seeded with sample data (6 tables, 39+ rows)!"
+            "Database seeded with sample data (5 tables, 36 rows)!"
         )
 
     # 10 ── Exit ───────────────────────────────────────────────────────────────
 
     def _handle_exit(self) -> None:
         self.connection.close()
+        self.auth.close()
         self.display.show_info("Goodbye! 👋")
         sys.exit(0)
 

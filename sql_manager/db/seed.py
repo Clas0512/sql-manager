@@ -7,7 +7,6 @@ sample data that exercises every supported column type:
     INTEGER, REAL, TEXT, BOOLEAN (0/1), DATETIME, NULL
 """
 
-from sql_manager.db.auth import ACCOUNTS_DDL, AuthManager
 from sql_manager.db.connection import ConnectionManager
 
 # ── Schema DDL ────────────────────────────────────────────────────────────────
@@ -122,19 +121,9 @@ _REVIEWS = [
     (5, 4, 3, "Good cookbook but a few chapters feel outdated.",   "2024-03-08 10:00:00"),
 ]
 
-# ── Default accounts (username, password, role) ──────────────────────────────
-
-_DEFAULT_ACCOUNTS = [
-    ("admin",       "admin123",      "admin"),
-    ("alice_mgr",   "alice_pass",    "editor"),
-    ("bob_viewer",  "bob_pass",      "viewer"),
-]
-
 # ── Drop order (respects FK constraints) ──────────────────────────────────────
 
-_DROP_ORDER = [
-    "reviews", "orders", "products", "users", "categories", "db_accounts",
-]
+_DROP_ORDER = ["reviews", "orders", "products", "users", "categories"]
 
 
 class DatabaseSeeder:
@@ -153,7 +142,6 @@ class DatabaseSeeder:
         self._seed_products()
         self._seed_orders()
         self._seed_reviews()
-        self._seed_accounts()
 
     def reset(self) -> None:
         """Drop every table, then re-seed from scratch."""
@@ -164,11 +152,10 @@ class DatabaseSeeder:
 
     def _create_tables(self) -> None:
         with self.connection.cursor() as cur:
-            for ddl in (_TABLES_DDL, ACCOUNTS_DDL):
-                for statement in ddl.strip().split(";"):
-                    statement = statement.strip()
-                    if statement:
-                        cur.execute(statement)
+            for statement in _TABLES_DDL.strip().split(";"):
+                statement = statement.strip()
+                if statement:
+                    cur.execute(statement)
 
     def _drop_tables(self) -> None:
         with self.connection.cursor() as cur:
@@ -219,9 +206,4 @@ class DatabaseSeeder:
                 _REVIEWS,
             )
 
-    def _seed_accounts(self) -> None:
-        """Create default database accounts using the AuthManager."""
-        auth = AuthManager(self.connection)
-        for username, password, role in _DEFAULT_ACCOUNTS:
-            if auth.get_account(username) is None:
-                auth.create_account(username, password, role)
+

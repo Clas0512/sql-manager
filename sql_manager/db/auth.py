@@ -1,16 +1,18 @@
 """
 Database account and password management.
 
+Auth data is stored in a **separate** SQLite file (``auth.db``) so
+that business data and credential data have independent lifecycles.
+Re-seeding or dropping the main database never destroys accounts.
+
 Passwords are salted and hashed with SHA-256 via the standard-library
-``hashlib`` module — no external dependency required.  Every operation
-is expressed as a parameterised SQL statement executed through the
-shared :class:`ConnectionManager`.
+``hashlib`` module -- no external dependency required.
 
 Roles
 -----
-``admin``   – full access, can manage other accounts.
-``editor``  – can read and write data.
-``viewer``  – read-only access.
+``admin``   -- full access, can manage other accounts.
+``editor``  -- can read and write data.
+``viewer``  -- read-only access.
 
 An account is automatically **locked** after
 :data:`~sql_manager.config.MAX_FAILED_ATTEMPTS` consecutive wrong
@@ -20,14 +22,15 @@ password entries.  An admin can unlock it manually.
 import hashlib
 import secrets
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from sql_manager.config import MAX_FAILED_ATTEMPTS, VALID_ROLES
+from sql_manager.config import AUTH_DB_PATH, MAX_FAILED_ATTEMPTS, VALID_ROLES
 from sql_manager.db.connection import ConnectionManager
 
-# ── Table DDL (executed by the seeder alongside the other tables) ─────────────
+# ── Table DDL ─────────────────────────────────────────────────────────────────
 
-ACCOUNTS_DDL: str = """
+_ACCOUNTS_DDL: str = """
 CREATE TABLE IF NOT EXISTS db_accounts (
     id              INTEGER  PRIMARY KEY AUTOINCREMENT,
     username        TEXT     NOT NULL UNIQUE,
@@ -42,6 +45,14 @@ CREATE TABLE IF NOT EXISTS db_accounts (
     updated_at      DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 """
+
+# ── Default accounts seeded on first run ──────────────────────────────────────
+
+_DEFAULT_ACCOUNTS = [
+    ("admin",      "admin123",   "admin"),
+    ("alice_mgr",  "alice_pass", "editor"),
+    ("bob_viewer", "bob_pass",   "viewer"),
+]
 
 # ── Hashing helpers ───────────────────────────────────────────────────────────
 
@@ -60,10 +71,21 @@ def _hash_password(password: str, salt: str) -> str:
 
 
 class AuthManager:
-    """CRUD + authentication service for the ``db_accounts`` table."""
+    """CRUD + authentication service for the ``db_accounts`` table.
 
-    def __init__(self, connection: ConnectionManager) -> None:
-        self.connection = connection
+    Owns a **dedicated** :class:`ConnectionManager` that points at
+    ``auth.db``, completely independent of the main data database.
+    The table and default seed accounts are created automatically on
+    first instantiation.
+    """
+
+    def __init__(
+        self,
+        auth_db_path: str = AUTH_DB_PATH,
+    ) -> None:
+        Path(auth_db_path).parent.mkdir(parents=True, exist_ok=True)
+        self.connection = ConnectionManager(auth_db_path)
+        self._ensure_schema()
 
     # ── list / get ─────────────────────────────────────────────────────────
 
@@ -278,6 +300,22 @@ class AuthManager:
                 (username,),
             )
             return cur.rowcount > 0
+
+    # ── lifecycle / schema ───────────────────────────────────────────────
+
+    def _ensure_schema(self) -> None:
+        """Create the accounts table + default seed rows if missing."""
+        with self.connection.cursor() as cur:
+            cur.execute(_ACCOUNTS_DDL)
+
+        # Seed defaults only when the table is brand-new (empty).
+        if not self.list_accounts():
+            for username, password, role in _DEFAULT_ACCOUNTS:
+                self.create_account(username, password, role)
+
+    def close(self) -> None:
+        """Close the underlying auth database connection."""
+        self.connection.close()
 
     # ── internals ──────────────────────────────────────────────────────────
 

@@ -24,5 +24,9 @@ PAGE_SIZE: int = 20
 MAX_QUERY_HISTORY: int = 100
 
 # ── Authentication ───────────────────────────────────────────────────────────
+AUTH_DB_PATH: str = os.environ.get(
+    "SQL_MANAGER_AUTH_DB",
+    str(Path(__file__).parent.parent / "data" / "auth.db"),
+)
 MAX_FAILED_ATTEMPTS: int = 5
 VALID_ROLES = ("admin", "editor", "viewer")

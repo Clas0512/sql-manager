@@ -98,20 +98,6 @@ _BUILTIN: Dict[str, str] = {
         "LEFT JOIN orders o ON u.id = o.user_id "
         "WHERE o.id IS NULL"
     ),
-    # ── User management ────────────────────────────────────────────────────
-    "List all accounts": (
-        "SELECT id, username, role, is_locked, "
-        "failed_attempts, last_login, created_at "
-        "FROM db_accounts ORDER BY id"
-    ),
-    "Locked accounts": (
-        "SELECT id, username, role, failed_attempts, created_at "
-        "FROM db_accounts WHERE is_locked = 1"
-    ),
-    "Admin accounts": (
-        "SELECT id, username, last_login, created_at "
-        "FROM db_accounts WHERE role = 'admin'"
-    ),
     # ── Advanced ─────────────────────────────────────────────────────────
     "Delivered orders with delivery time": (
         "SELECT o.id, u.username, p.name AS product, "
