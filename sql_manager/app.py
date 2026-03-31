@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Optional
 
 from sql_manager.config import DEFAULT_DB_PATH, PAGE_SIZE
+from sql_manager.db.auth import AuthManager
 from sql_manager.db.connection import ConnectionManager
 from sql_manager.db.executor import QueryExecutor
 from sql_manager.db.inspector import SchemaInspector
@@ -34,6 +35,7 @@ class Application:
         self.inspector = SchemaInspector(self.connection)
         self.executor = QueryExecutor(self.connection)
         self.seeder = DatabaseSeeder(self.connection)
+        self.auth = AuthManager(self.connection)
         self.display = DisplayManager()
         self.query_store = QueryStore()
         self.suggestions = SuggestionEngine(self.inspector)
@@ -69,6 +71,7 @@ class Application:
         "insert":  "_handle_insert_record",
         "update":  "_handle_update_record",
         "delete":  "_handle_delete_record",
+        "users":   "_handle_user_management",
         "seed":    "_handle_seed_database",
         "exit":    "_handle_exit",
     }
@@ -405,7 +408,218 @@ class Application:
         except Exception as exc:
             self.display.show_error(str(exc))
 
-    # 9 ── Seed / Reset Database ───────────────────────────────────────────────
+    # 9 ── User Management ──────────────────────────────────────────────────────
+
+    _USER_ACTIONS = {
+        "list":        "_user_list",
+        "create":      "_user_create",
+        "change_pw":   "_user_change_password",
+        "reset_pw":    "_user_reset_password",
+        "change_role": "_user_change_role",
+        "unlock":      "_user_unlock",
+        "lock":        "_user_lock",
+        "delete_acct": "_user_delete",
+        "test_login":  "_user_test_login",
+    }
+
+    def _handle_user_management(self) -> None:
+        while True:
+            action = self.menu.show_user_management_menu()
+            if action is None:
+                return
+
+            handler_name = self._USER_ACTIONS.get(action)
+            if handler_name:
+                try:
+                    getattr(self, handler_name)()
+                except Exception as exc:
+                    self.display.show_error(str(exc))
+
+    # ── sub-handlers ──────────────────────────────────────────────────────
+
+    def _user_list(self) -> None:
+        accounts = self.auth.list_accounts()
+        self.display.show_accounts_table(accounts)
+
+    def _user_create(self) -> None:
+        username = self.prompts.get_username_input("New username:")
+        if not username:
+            return
+
+        if self.auth.get_account(username):
+            self.display.show_error(
+                f"Account '{username}' already exists."
+            )
+            return
+
+        password = self.prompts.get_password_input("Password:")
+        if not password:
+            return
+
+        confirm_pw = self.prompts.get_password_input("Confirm password:")
+        if confirm_pw != password:
+            self.display.show_error("Passwords do not match.")
+            return
+
+        role = self.menu.select_role()
+        if not role:
+            return
+
+        self.auth.create_account(username, password, role)
+        self.display.show_success(
+            f"Account '{username}' created with role '{role}'."
+        )
+
+    def _user_change_password(self) -> None:
+        accounts = self.auth.list_accounts()
+        if not accounts:
+            self.display.show_info("No accounts found.")
+            return
+
+        username = self.menu.select_account(accounts)
+        if not username:
+            return
+
+        old_pw = self.prompts.get_password_input("Current password:")
+        if not old_pw:
+            return
+
+        new_pw = self.prompts.get_password_input("New password:")
+        if not new_pw:
+            return
+
+        confirm_pw = self.prompts.get_password_input("Confirm new password:")
+        if confirm_pw != new_pw:
+            self.display.show_error("Passwords do not match.")
+            return
+
+        result = self.auth.change_password(username, old_pw, new_pw)
+        if result["success"]:
+            self.display.show_success(result["message"])
+        else:
+            self.display.show_error(result["message"])
+
+    def _user_reset_password(self) -> None:
+        accounts = self.auth.list_accounts()
+        if not accounts:
+            self.display.show_info("No accounts found.")
+            return
+
+        username = self.menu.select_account(accounts)
+        if not username:
+            return
+
+        new_pw = self.prompts.get_password_input("New password:")
+        if not new_pw:
+            return
+
+        confirm_pw = self.prompts.get_password_input("Confirm new password:")
+        if confirm_pw != new_pw:
+            self.display.show_error("Passwords do not match.")
+            return
+
+        if self.auth.reset_password(username, new_pw):
+            self.display.show_success(
+                f"Password reset for '{username}'. Account unlocked."
+            )
+        else:
+            self.display.show_error(f"Account '{username}' not found.")
+
+    def _user_change_role(self) -> None:
+        accounts = self.auth.list_accounts()
+        if not accounts:
+            self.display.show_info("No accounts found.")
+            return
+
+        username = self.menu.select_account(accounts)
+        if not username:
+            return
+
+        new_role = self.menu.select_role()
+        if not new_role:
+            return
+
+        if self.auth.change_role(username, new_role):
+            self.display.show_success(
+                f"Role for '{username}' changed to '{new_role}'."
+            )
+        else:
+            self.display.show_error(f"Account '{username}' not found.")
+
+    def _user_unlock(self) -> None:
+        accounts = self.auth.list_accounts()
+        locked = [a for a in accounts if a["is_locked"]]
+        if not locked:
+            self.display.show_info("No locked accounts.")
+            return
+
+        username = self.menu.select_account(locked)
+        if not username:
+            return
+
+        if self.auth.unlock_account(username):
+            self.display.show_success(f"Account '{username}' unlocked.")
+        else:
+            self.display.show_error(f"Account '{username}' not found.")
+
+    def _user_lock(self) -> None:
+        accounts = self.auth.list_accounts()
+        unlocked = [a for a in accounts if not a["is_locked"]]
+        if not unlocked:
+            self.display.show_info("No unlocked accounts to lock.")
+            return
+
+        username = self.menu.select_account(unlocked)
+        if not username:
+            return
+
+        if not self.menu.confirm(
+            f"Lock account '{username}'?", default=False
+        ):
+            return
+
+        if self.auth.lock_account(username):
+            self.display.show_success(f"Account '{username}' locked.")
+        else:
+            self.display.show_error(f"Account '{username}' not found.")
+
+    def _user_delete(self) -> None:
+        accounts = self.auth.list_accounts()
+        if not accounts:
+            self.display.show_info("No accounts found.")
+            return
+
+        username = self.menu.select_account(accounts)
+        if not username:
+            return
+
+        if not self.menu.confirm(
+            f"Permanently delete account '{username}'?", default=False
+        ):
+            return
+
+        if self.auth.delete_account(username):
+            self.display.show_success(f"Account '{username}' deleted.")
+        else:
+            self.display.show_error(f"Account '{username}' not found.")
+
+    def _user_test_login(self) -> None:
+        username = self.prompts.get_username_input("Username:")
+        if not username:
+            return
+
+        password = self.prompts.get_password_input("Password:")
+        if not password:
+            return
+
+        result = self.auth.authenticate(username, password)
+        if result["success"]:
+            self.display.show_success(result["message"])
+            self.display.show_account_detail(result["account"])
+        else:
+            self.display.show_error(result["message"])
+
+    # 10 ── Seed / Reset Database ──────────────────────────────────────────────
 
     def _handle_seed_database(self) -> None:
         existing = self.inspector.get_tables()
@@ -421,7 +635,7 @@ class Application:
             self.seeder.seed()
 
         self.display.show_success(
-            "Database seeded with sample data (5 tables, 36 rows)!"
+            "Database seeded with sample data (6 tables, 39+ rows)!"
         )
 
     # 10 ── Exit ───────────────────────────────────────────────────────────────

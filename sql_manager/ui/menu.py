@@ -114,6 +114,7 @@ class MenuManager:
             Choice("✏️   Update Record", value="update"),
             Choice("🗑️   Delete Record", value="delete"),
             Separator(),
+            Choice("👥  User Management", value="users"),
             Choice("🌱  Seed / Reset Database", value="seed"),
             Choice("🚪  Exit", value="exit"),
         ]
@@ -230,6 +231,75 @@ class MenuManager:
         _enable_click_toggle(question)
 
         return question.ask()
+
+    # ── user management submenu ───────────────────────────────────────────────
+
+    def show_user_management_menu(self) -> Optional[str]:
+        """Display the user / password management submenu."""
+        choices = [
+            Choice("👤  List Accounts",       value="list"),
+            Choice("➕  Create Account",       value="create"),
+            Choice("🔑  Change Password",      value="change_pw"),
+            Choice("🔄  Reset Password (Admin)", value="reset_pw"),
+            Choice("🏷️   Change Role",          value="change_role"),
+            Choice("🔓  Unlock Account",       value="unlock"),
+            Choice("🔒  Lock Account",         value="lock"),
+            Choice("🗑️   Delete Account",       value="delete_acct"),
+            Choice("🔐  Test Login",           value="test_login"),
+            Separator(),
+            Choice("← Back", value=None),
+        ]
+        return questionary.select(
+            "User Management:",
+            choices=choices,
+            style=CUSTOM_STYLE,
+            instruction=_SELECT_HINT,
+            mouse_support=True,
+        ).ask()
+
+    # ── account picker ─────────────────────────────────────────────────────
+
+    def select_account(
+        self, accounts: List[Dict[str, Any]]
+    ) -> Optional[str]:
+        """Let the user pick an account by username."""
+        choices: List[Any] = []
+        for acct in accounts:
+            lock_icon = "🔒" if acct["is_locked"] else "🔓"
+            label = (
+                f"{acct['username']}  "
+                f"({acct['role']}, {lock_icon})"
+            )
+            choices.append(Choice(label, value=acct["username"]))
+        choices.append(Separator())
+        choices.append(Choice("← Back", value=None))
+
+        return questionary.select(
+            "Select an account:",
+            choices=choices,
+            style=CUSTOM_STYLE,
+            instruction=_SELECT_HINT,
+            mouse_support=True,
+        ).ask()
+
+    # ── role picker ────────────────────────────────────────────────────────
+
+    def select_role(self) -> Optional[str]:
+        """Let the user pick a role."""
+        choices = [
+            Choice("admin   - Full access, manage accounts", value="admin"),
+            Choice("editor  - Read and write data",          value="editor"),
+            Choice("viewer  - Read-only access",             value="viewer"),
+            Separator(),
+            Choice("← Cancel", value=None),
+        ]
+        return questionary.select(
+            "Select a role:",
+            choices=choices,
+            style=CUSTOM_STYLE,
+            instruction=_SELECT_HINT,
+            mouse_support=True,
+        ).ask()
 
     # ── simple confirm ────────────────────────────────────────────────────────
 

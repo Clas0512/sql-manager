@@ -22,3 +22,7 @@ PAGE_SIZE: int = 20
 
 # ── History ───────────────────────────────────────────────────────────────────
 MAX_QUERY_HISTORY: int = 100
+
+# ── Authentication ───────────────────────────────────────────────────────────
+MAX_FAILED_ATTEMPTS: int = 5
+VALID_ROLES = ("admin", "editor", "viewer")

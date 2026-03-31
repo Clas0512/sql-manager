@@ -152,6 +152,77 @@ class DisplayManager:
             )
         )
 
+    # ── account display ──────────────────────────────────────────────────────
+
+    def show_accounts_table(
+        self, accounts: List[Dict[str, Any]]
+    ) -> None:
+        """Render the account list as a rich table."""
+        if not accounts:
+            self.console.print("[yellow]  No accounts found.[/yellow]\n")
+            return
+
+        table = Table(
+            title="👥 Database Accounts",
+            box=box.ROUNDED,
+            show_lines=True,
+            highlight=True,
+        )
+        for header in (
+            "ID", "Username", "Role", "Locked", "Failed",
+            "Last Login", "Created",
+        ):
+            table.add_column(header, style="cyan")
+
+        for acct in accounts:
+            lock_display = "[red]YES[/red]" if acct["is_locked"] else "[green]No[/green]"
+            failed = str(acct["failed_attempts"])
+            last_login = str(acct["last_login"] or "Never")
+            table.add_row(
+                str(acct["id"]),
+                acct["username"],
+                self._role_badge(acct["role"]),
+                lock_display,
+                failed,
+                last_login,
+                str(acct["created_at"]),
+            )
+
+        self.console.print(table)
+        self.console.print(
+            f"  [dim]{len(accounts)} account(s)[/dim]\n"
+        )
+
+    def show_account_detail(self, account: Dict[str, Any]) -> None:
+        """Show a single account as a detail panel."""
+        lock_str = "🔒 LOCKED" if account.get("is_locked") else "🔓 Active"
+        lines = [
+            f"[cyan]Username:[/cyan]  {account['username']}",
+            f"[cyan]Role:[/cyan]      {account['role']}",
+            f"[cyan]Status:[/cyan]    {lock_str}",
+            f"[cyan]Failed:[/cyan]    {account.get('failed_attempts', 0)}",
+            f"[cyan]Last Login:[/cyan] {account.get('last_login') or 'Never'}",
+            f"[cyan]Created:[/cyan]   {account.get('created_at', '')}",
+        ]
+        self.console.print(
+            Panel(
+                "\n".join(lines),
+                title=f"Account: {account['username']}",
+                border_style="cyan",
+                expand=False,
+            )
+        )
+
+    @staticmethod
+    def _role_badge(role: str) -> str:
+        """Return a colour-coded role label."""
+        colours = {
+            "admin": "[bold red]admin[/bold red]",
+            "editor": "[bold yellow]editor[/bold yellow]",
+            "viewer": "[bold green]viewer[/bold green]",
+        }
+        return colours.get(role, role)
+
     # ── helpers ───────────────────────────────────────────────────────────────
 
     @staticmethod

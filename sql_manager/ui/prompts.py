@@ -89,6 +89,26 @@ class PromptManager:
         ).ask()
         return result  # may be None if the user presses Ctrl-C
 
+    # ── auth prompts ──────────────────────────────────────────────────────────
+
+    def get_username_input(self, prompt_text: str = "Username:") -> Optional[str]:
+        """Prompt for a username."""
+        result = questionary.text(
+            prompt_text,
+            style=CUSTOM_STYLE,
+        ).ask()
+        return result.strip() if result else None
+
+    def get_password_input(
+        self, prompt_text: str = "Password:"
+    ) -> Optional[str]:
+        """Prompt for a password (masked with ``*``)."""
+        result = questionary.password(
+            prompt_text,
+            style=CUSTOM_STYLE,
+        ).ask()
+        return result if result else None
+
     # ── internals ─────────────────────────────────────────────────────────────
 
     def _get_session(self) -> PromptSession:
