@@ -22,16 +22,39 @@ import time so that:
 
 * **Clicking** an item in a ``select`` menu moves the pointer there
   (the user then presses Enter to confirm).
+* **Double-clicking** an item in a ``select`` menu immediately selects
+  and confirms that item (like double-clicking a file to open it).
 * **Clicking** an item in a ``checkbox`` menu moves the pointer
   there **and** toggles the checkbox in one action.
 """
 
+import time
 from typing import Any, Dict, List, Optional
 
 import questionary
+from prompt_toolkit.application.current import get_app
 from prompt_toolkit.mouse_events import MouseEvent, MouseEventType
 from questionary import Choice, Separator, Style
 from questionary.prompts.common import InquirerControl
+
+# ──────────────────────────────────────────────────────────────────────────────
+#  Double-click detection state (module-level, simple and effective)
+# ──────────────────────────────────────────────────────────────────────────────
+
+_DOUBLE_CLICK_THRESHOLD_SEC = 0.4  # clicks within this are "double-click"
+_last_click: Dict[str, Any] = {"index": None, "time": 0.0}
+
+
+def _is_double_click(index: int) -> bool:
+    """Return True if this click is a double-click on the same row."""
+    global _last_click
+    now = time.monotonic()
+    same_row = _last_click["index"] == index
+    fast_enough = (now - _last_click["time"]) < _DOUBLE_CLICK_THRESHOLD_SEC
+    _last_click["index"] = index
+    _last_click["time"] = now
+    return same_row and fast_enough
+
 
 # ──────────────────────────────────────────────────────────────────────────────
 #  One-time monkey-patch: give InquirerControl real mouse handling
@@ -43,10 +66,12 @@ def _inquirer_mouse_handler(
     """Handle mouse-click events on selectable menu items.
 
     * **MOUSE_UP** on a valid (non-separator, non-disabled) row moves the
-      pointer to that row.  If the control is in *checkbox* mode (i.e. its
-      ``_click_toggles`` flag is set) the item is also toggled.
-    * Every other event type is silently consumed so that the terminal's
-      default text-selection behaviour does not interfere.
+      pointer to that row.
+    * **Double-click** (two MOUSE_UP within ~400ms on same row) in a
+      ``select`` menu immediately confirms that choice — like double-click
+      to open a file.
+    * In *checkbox* mode, a click also toggles the item.
+    * Every other event type is silently consumed.
     """
     if mouse_event.event_type != MouseEventType.MOUSE_UP:
         return None                     # consume scroll / drag silently
@@ -63,14 +88,41 @@ def _inquirer_mouse_handler(
 
     self.pointed_at = index
 
-    # In checkbox mode, also toggle the item on click.
+    # ── Double-click: immediately accept for select prompts ──────────────────
+    # We detect double-click by tracking consecutive clicks on same row.
+    # For checkbox prompts (_click_toggles=True), double-click just toggles
+    # twice (no-op visually) — single-click already toggles. We still allow
+    # double-click to confirm current selections for power users.
+    if _is_double_click(index):
+        # Mark as answered so questionary exits the prompt loop
+        self.is_answered = True
+        # For select: return the pointed-at choice value
+        # For checkbox: return currently selected values (or pointed if none)
+        if getattr(self, "_click_toggles", False):
+            # Checkbox: ensure the double-clicked item is included
+            if choice.value not in self.selected_options:
+                self.selected_options.append(choice.value)
+            # Exit with list of selected values
+            try:
+                get_app().exit(result=list(self.selected_options))
+            except Exception:
+                pass  # graceful fallback: is_answered will cause normal exit
+        else:
+            # Select: exit with the pointed-at value
+            try:
+                get_app().exit(result=choice.value)
+            except Exception:
+                pass
+        return None
+
+    # ── Single click: toggle checkbox if in checkbox mode ────────────────────
     if getattr(self, "_click_toggles", False):
         if choice.value in self.selected_options:
             self.selected_options.remove(choice.value)
         else:
             self.selected_options.append(choice.value)
 
-    return None                         # event consumed
+    return None                         # event consumed, pointer already moved
 
 
 # Apply the patch exactly once.

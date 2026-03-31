@@ -208,6 +208,183 @@ class SQLiteConnectionManager(BaseConnectionManager):
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
+#  PostgreSQL Implementation
+# ═══════════════════════════════════════════════════════════════════════════════
+
+
+class PostgresConnectionManager(BaseConnectionManager):
+    """
+    Connection manager for PostgreSQL databases.
+
+    Requires the ``psycopg2`` (or ``psycopg``) package.
+    Install with: pip install psycopg2-binary
+
+    Features:
+        - Lazy connection creation
+        - Transactional cursor with automatic commit/rollback
+        - Connection pooling ready (pass pool or connection string)
+
+    Args (via __init__ or factory):
+        host: Database host (default "localhost").
+        port: Database port (default 5432).
+        dbname: Database name.
+        user: Username.
+        password: Password.
+        **kwargs: Extra psycopg2.connect() kwargs (e.g., sslmode).
+    """
+
+    def __init__(
+        self,
+        host: str = "localhost",
+        port: int = 5432,
+        dbname: str = "",
+        user: str = "",
+        password: str = "",
+        **kwargs: Any,
+    ) -> None:
+        self.host = host
+        self.port = port
+        self.dbname = dbname
+        self.user = user
+        self.password = password
+        self._extra_kwargs = kwargs
+        self._connection: Any = None
+
+    @property
+    def connection(self) -> Any:
+        """Return the active PostgreSQL connection, creating one lazily."""
+        if self._connection is None:
+            self._connection = self._create_connection()
+        return self._connection
+
+    def _create_connection(self) -> Any:
+        """Create a psycopg2 connection."""
+        try:
+            import psycopg2  # type: ignore
+        except ImportError as exc:
+            raise ImportError(
+                "PostgreSQL support requires 'psycopg2'. "
+                "Install it with: pip install psycopg2-binary"
+            ) from exc
+
+        return psycopg2.connect(
+            host=self.host,
+            port=self.port,
+            dbname=self.dbname,
+            user=self.user,
+            password=self.password,
+            **self._extra_kwargs,
+        )
+
+    @contextmanager
+    def cursor(self) -> Generator[Any, None, None]:
+        """Yield a psycopg2 cursor with auto commit/rollback."""
+        cur = self.connection.cursor()
+        try:
+            yield cur
+            self.connection.commit()
+        except Exception:
+            self.connection.rollback()
+            raise
+        finally:
+            cur.close()
+
+    def close(self) -> None:
+        """Close the PostgreSQL connection if open."""
+        if self._connection is not None:
+            self._connection.close()
+            self._connection = None
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#  MySQL Implementation
+# ═══════════════════════════════════════════════════════════════════════════════
+
+
+class MySQLConnectionManager(BaseConnectionManager):
+    """
+    Connection manager for MySQL / MariaDB databases.
+
+    Requires the ``mysql-connector-python`` or ``PyMySQL`` package.
+    Install with: pip install mysql-connector-python
+
+    Features:
+        - Lazy connection creation
+        - Transactional cursor with automatic commit/rollback
+
+    Args (via __init__ or factory):
+        host: Database host (default "localhost").
+        port: Database port (default 3306).
+        database: Database/schema name.
+        user: Username.
+        password: Password.
+        **kwargs: Extra mysql.connector.connect() kwargs.
+    """
+
+    def __init__(
+        self,
+        host: str = "localhost",
+        port: int = 3306,
+        database: str = "",
+        user: str = "",
+        password: str = "",
+        **kwargs: Any,
+    ) -> None:
+        self.host = host
+        self.port = port
+        self.database = database
+        self.user = user
+        self.password = password
+        self._extra_kwargs = kwargs
+        self._connection: Any = None
+
+    @property
+    def connection(self) -> Any:
+        """Return the active MySQL connection, creating one lazily."""
+        if self._connection is None:
+            self._connection = self._create_connection()
+        return self._connection
+
+    def _create_connection(self) -> Any:
+        """Create a MySQL connection using mysql.connector."""
+        try:
+            import mysql.connector  # type: ignore
+        except ImportError as exc:
+            raise ImportError(
+                "MySQL support requires 'mysql-connector-python'. "
+                "Install it with: pip install mysql-connector-python"
+            ) from exc
+
+        return mysql.connector.connect(
+            host=self.host,
+            port=self.port,
+            database=self.database,
+            user=self.user,
+            password=self.password,
+            **self._extra_kwargs,
+        )
+
+    @contextmanager
+    def cursor(self) -> Generator[Any, None, None]:
+        """Yield a MySQL cursor with auto commit/rollback."""
+        cur = self.connection.cursor()
+        try:
+            yield cur
+            self.connection.commit()
+        except Exception:
+            self.connection.rollback()
+            raise
+        finally:
+            cur.close()
+
+    def close(self) -> None:
+        """Close the MySQL connection if open."""
+        if self._connection is not None:
+            self._connection.close()
+            self._connection = None
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
 #  Connection Factory
 # ═══════════════════════════════════════════════════════════════════════════════
 
@@ -221,41 +398,58 @@ def create_connection_manager(
     Factory function to create an appropriate connection manager.
 
     Args:
-        db_type: Database backend identifier. Currently supported:
-            - "sqlite" (default): SQLite database
+        db_type: Database backend identifier. Supported:
+            - "sqlite" (default): SQLite file database
+            - "postgres" / "postgresql": PostgreSQL (requires psycopg2)
+            - "mysql" / "mariadb": MySQL / MariaDB (requires mysql-connector-python)
         db_path: Path to the database file (required for sqlite).
-        **kwargs: Additional backend-specific arguments.
+        **kwargs: Additional backend-specific arguments:
+            For sqlite:   db_path (str)
+            For postgres: host, port, dbname, user, password, ...
+            For mysql:    host, port, database, user, password, ...
 
     Returns:
         BaseConnectionManager: A concrete connection manager instance.
 
     Raises:
         ValueError: If an unsupported db_type is requested.
+        ImportError: If the required driver package is not installed.
 
-    Example:
+    Examples:
+        >>> # SQLite
         >>> cm = create_connection_manager("sqlite", db_path="data/app.db")
+
+        >>> # PostgreSQL
+        >>> cm = create_connection_manager("postgres",
+        ...     host="localhost", port=5432, dbname="mydb",
+        ...     user="admin", password="secret")
+
+        >>> # MySQL
+        >>> cm = create_connection_manager("mysql",
+        ...     host="localhost", port=3306, database="mydb",
+        ...     user="root", password="rootpass")
+
+        >>> # Use the cursor
         >>> with cm.cursor() as cur:
         ...     cur.execute("SELECT 1")
     """
     db_type = db_type.lower().strip()
 
-    if db_type == "sqlite":
+    if db_type in ("sqlite", "sqlite3"):
         if not db_path:
             raise ValueError("db_path is required for SQLite connections")
         return SQLiteConnectionManager(db_path)
 
-    # ── Future extension points ──────────────────────────────────────────────
-    # elif db_type == "postgres":
-    #     from .postgres import PostgresConnectionManager
-    #     return PostgresConnectionManager(**kwargs)
-    # elif db_type == "mysql":
-    #     from .mysql import MySQLConnectionManager
-    #     return MySQLConnectionManager(**kwargs)
+    if db_type in ("postgres", "postgresql"):
+        return PostgresConnectionManager(**kwargs)
+
+    if db_type in ("mysql", "mariadb"):
+        return MySQLConnectionManager(**kwargs)
 
     raise ValueError(
         f"Unsupported database type: '{db_type}'. "
-        "Supported: sqlite. "
-        "Extend create_connection_manager() to add more backends."
+        "Supported: sqlite, postgres, mysql. "
+        "Add a new ConnectionManager subclass and register it here."
     )
 
 
